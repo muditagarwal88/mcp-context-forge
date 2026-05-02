@@ -30,7 +30,7 @@ def set_csrf_cookie(response: Response, token: str) -> None:
         httponly=False,
         secure=(settings.environment == "production") or settings.secure_cookies,
         samesite="strict",
-        path="/app/auth",
+        path="/app",
         max_age=settings.token_expiry * 60,
     )
 
@@ -84,4 +84,4 @@ def clear_csrf_cookie(response: Response) -> None:
     Args:
         response: FastAPI Response object
     """
-    response.delete_cookie(key="csrf_token", path="/app/auth")
+    response.delete_cookie(key="csrf_token", path="/app")

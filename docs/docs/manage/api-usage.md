@@ -1593,7 +1593,7 @@ curl -s -X POST \
 
 **Cookies Set:**
 - `jwt_token` - httpOnly JWT token (XSS protection)
-- `csrf_token` - httpOnly CSRF token (path=/app/auth)
+- `csrf_token` - non-httpOnly CSRF token (path=/app, readable by JS for double-submit pattern)
 
 ### Get Current User
 
@@ -1647,25 +1647,24 @@ curl -s -X POST \
 - `secure=true` - HTTPS only (production)
 - `samesite=strict` - CSRF cookie (prevents cross-site requests)
 - `samesite=lax` - JWT cookie (allows navigation)
-- `path=/app/auth` - CSRF cookie scoped to auth endpoints
+- `path=/app` - CSRF cookie scoped to app namespace
 
 ### Cross-Tab Session Persistence
 
 Sessions are shared across browser tabs via cookies:
 
 ```bash
-# Tab 1: Login
-LOGIN_RESPONSE=$(curl -s -X POST \
+# Tab 1: Login — save cookies to jar (-c) so jwt_token is preserved (it's httpOnly)
+LOGIN_RESPONSE=$(curl -s -c /tmp/cookiejar -X POST \
   -H "Content-Type: application/json" \
   -d '{"email": "user@example.com", "password": "password"}' \
   $BASE_URL/app/auth/login)
 
-# Extract cookies
-JWT_TOKEN=$(echo $LOGIN_RESPONSE | jq -r '.jwt_token')
+# Extract CSRF token from response body (jwt_token is httpOnly — not in body, only in cookie jar)
 CSRF_TOKEN=$(echo $LOGIN_RESPONSE | jq -r '.csrf_token')
 
-# Tab 2: Use same cookies (browser shares automatically)
-curl -s -H "Cookie: jwt_token=$JWT_TOKEN; csrf_token=$CSRF_TOKEN" \
+# Tab 2: Use same cookie jar (browser shares cookies automatically across tabs)
+curl -s -b /tmp/cookiejar \
   $BASE_URL/app/auth/me | jq '.'
 ```
 

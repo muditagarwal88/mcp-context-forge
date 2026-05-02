@@ -326,7 +326,7 @@ class TestCookieSecurityFlags:
 
         assert csrf_cookie, "csrf_token cookie not found in Set-Cookie headers"
         assert "samesite=strict" in csrf_cookie.lower()
-        assert "path=/app/auth" in csrf_cookie.lower()
+        assert "path=/app" in csrf_cookie.lower()
         assert "httponly" not in csrf_cookie.lower(), "CSRF cookie must not be httpOnly — JS needs to read it"
 
 

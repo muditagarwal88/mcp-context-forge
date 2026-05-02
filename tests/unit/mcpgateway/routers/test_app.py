@@ -3,7 +3,7 @@
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, patch
 
 from mcpgateway.main import app
 
@@ -14,66 +14,13 @@ def client():
     return TestClient(app)
 
 
-@pytest.fixture
-def mock_user():
-    """Mock user object."""
-    return MagicMock(
-        id=1,
-        email="test@example.com",
-        is_admin=False,
-        created_at="2024-01-01T00:00:00Z",
-        updated_at="2024-01-01T00:00:00Z",
-    )
-
-
-@pytest.fixture
-def mock_csrf_token():
-    """Mock CSRF token."""
-    return "test-csrf-token-1234567890abcdef"
-
-
 class TestAuthLogin:
     """Tests for POST /app/auth/login endpoint."""
 
-    @patch("mcpgateway.routers.app.EmailAuthService")
-    @patch("mcpgateway.routers.app.create_access_token")
-    @patch("mcpgateway.routers.app.generate_csrf_token")
-    def test_login_success(
-        self,
-        mock_generate_csrf,
-        mock_create_token,
-        mock_auth_service,
-        client,
-        mock_user,
-        mock_csrf_token,
-    ):
-        """Test successful login sets cookies and returns user info."""
-        # Setup mocks
-        mock_auth_instance = AsyncMock()
-        mock_auth_instance.authenticate_user = AsyncMock(return_value=mock_user)
-        mock_auth_service.return_value = mock_auth_instance
-        mock_create_token.return_value = ("test-jwt-token", None)
-        mock_generate_csrf.return_value = mock_csrf_token
-
-        # Make request
-        response = client.post(
-            "/app/auth/login",
-            json={"email": "test@example.com", "password": "password123"},  # pragma: allowlist secret
-        )
-
-        # Assertions
-        assert response.status_code == status.HTTP_200_OK
-        data = response.json()
-        assert data["user"]["email"] == "test@example.com"
-        assert data["csrf_token"] == mock_csrf_token
-
-        # Verify cookies set
-        assert "jwt_token" in response.cookies
-        assert "csrf_token" in response.cookies
-
-        # Verify JWT cookie is httpOnly (can't check directly in TestClient,
-        # but we can verify it was called)
-        mock_create_token.assert_called_once()
+    # Successful login is covered by tests/e2e/test_app_auth.py::TestFullLoginFlow
+    # which runs the full stack against a real DB. Unit-testing it here would require
+    # mocking create_access_token and generate_csrf_token (internal functions), which
+    # tests routing plumbing rather than real behavior.
 
     @patch("mcpgateway.routers.app.EmailAuthService")
     def test_login_invalid_credentials(self, mock_auth_service, client):
@@ -309,32 +256,51 @@ class TestCSRFProtection:
         assert len(token2) == 43
 
     def test_csrf_cookie_security_flags(self):
-        """Test CSRF cookie has correct security flags."""
+        """Test CSRF cookie has samesite=strict, non-httpOnly, and path=/app."""
         from fastapi import Response
         from mcpgateway.utils.csrf import set_csrf_cookie
 
         response = Response()
         set_csrf_cookie(response, "test-token")
 
-        # Verify cookie was set (can't directly check flags in unit test,
-        # but we verify the function was called correctly)
-        assert response.raw_headers is not None
+        set_cookie_headers = [v.decode() if isinstance(v, bytes) else v for k, v in response.raw_headers if (k.decode() if isinstance(k, bytes) else k).lower() == "set-cookie"]
+        assert set_cookie_headers, "No Set-Cookie header found"
+        csrf_cookie = next((h for h in set_cookie_headers if "csrf_token=" in h), "")
+        assert csrf_cookie, "csrf_token cookie not found in Set-Cookie"
+        assert "samesite=strict" in csrf_cookie.lower()
+        assert "httponly" not in csrf_cookie.lower(), "CSRF cookie must not be httpOnly — JS needs to read it"
+        assert "path=/app" in csrf_cookie.lower()
 
 
 class TestSPAServing:
     """Tests for React SPA serving."""
 
-    def test_spa_root_serves_index(self, client):
-        """Test /app serves React index.html."""
-        # This will fail if React app not built, which is expected in test env
+    @patch("mcpgateway.routers.app.settings")
+    def test_spa_returns_404_when_not_built(self, mock_settings, client, tmp_path):
+        """Test /app returns 404 with helpful message when React app is not built."""
+        mock_settings.static_dir = tmp_path  # tmp_path has no app/index.html
         response = client.get("/app")
+        assert response.status_code == status.HTTP_404_NOT_FOUND
+        assert "not built" in response.json()["detail"]
 
-        # Either serves the file (200) or returns 404 if not built
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_404_NOT_FOUND]
+    @patch("mcpgateway.routers.app.FileResponse")
+    @patch("mcpgateway.routers.app.settings")
+    def test_spa_serves_index_when_built(self, mock_settings, mock_file_response, client, tmp_path):
+        """Test /app serves index.html when React app is built."""
+        import os
+        from fastapi.responses import HTMLResponse
 
-    def test_spa_nested_route_serves_index(self, client):
-        """Test /app/nested/route serves React index.html (client-side routing)."""
+        os.makedirs(tmp_path / "app")
+        (tmp_path / "app" / "index.html").write_text("<html/>")
+        mock_settings.static_dir = tmp_path
+        mock_file_response.return_value = HTMLResponse(content="<html/>", status_code=200)
+
+        response = client.get("/app")
+        assert response.status_code == status.HTTP_200_OK
+
+    @patch("mcpgateway.routers.app.settings")
+    def test_spa_nested_route_returns_404_when_not_built(self, mock_settings, client, tmp_path):
+        """Test /app/nested/route returns 404 when React app is not built."""
+        mock_settings.static_dir = tmp_path
         response = client.get("/app/nested/route")
-
-        # Either serves the file (200) or returns 404 if not built
-        assert response.status_code in [status.HTTP_200_OK, status.HTTP_404_NOT_FOUND]
+        assert response.status_code == status.HTTP_404_NOT_FOUND

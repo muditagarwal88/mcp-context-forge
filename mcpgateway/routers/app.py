@@ -54,7 +54,6 @@ class LoginResponse(BaseModel):
 
 @app_router.post("/auth/login", response_model=LoginResponse)
 async def auth_login(
-    request: Request,
     response: Response,
     login_data: LoginRequest,
     db: Session = Depends(get_db),
@@ -73,7 +72,7 @@ async def auth_login(
         csrf_token = generate_csrf_token()
         set_csrf_cookie(response, csrf_token)
 
-        logger.info(f"User {user.email} authenticated successfully via /app/auth/login")
+        logger.debug("User authenticated via /app/auth/login")
 
         return LoginResponse(
             user=EmailUserResponse.from_email_user(user),
@@ -83,13 +82,12 @@ async def auth_login(
     except HTTPException:
         raise
     except Exception as e:
-        logger.error(f"Login failed for {login_data.email}: {e}")
+        logger.error(f"Login failed: {e}")
         raise HTTPException(status_code=500, detail="Authentication failed")
 
 
 @app_router.get("/auth/me", response_model=EmailUserResponse)
 async def get_me(
-    request: Request,
     user: Annotated[dict, Depends(get_current_user_from_cookie)],
 ) -> EmailUserResponse:
     """Return current authenticated user from cookie."""
@@ -100,6 +98,7 @@ async def get_me(
         is_active=user["is_active"],
         auth_provider=user["auth_provider"],
         created_at=user["created_at"],
+        updated_at=user.get("updated_at"),
         last_login=user.get("last_login"),
         email_verified=user.get("email_verified", False),
         password_change_required=user.get("password_change_required", False),
@@ -129,7 +128,7 @@ async def logout(
     clear_auth_cookie(response)
     clear_csrf_cookie(response)
 
-    logger.info(f"User {user['email']} logged out via /app/auth/logout")
+    logger.debug("User logged out via /app/auth/logout")
 
     return JSONResponse(content={"message": "Logged out successfully"})
 
