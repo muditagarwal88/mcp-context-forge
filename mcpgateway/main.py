@@ -11733,8 +11733,6 @@ if ADMIN_API_ENABLED:
     app.include_router(admin_router)  # Admin routes imported from admin.py
 
     # React App API routes (always enabled for cookie-based auth)
-    from mcpgateway.routers.app import app_router, app_spa_router  # pylint: disable=import-outside-toplevel
-
     app.include_router(app_router)  # /app/auth/* JSON API endpoints
     app.include_router(app_spa_router)  # /app/* SPA catch-all (moved from admin.py)
 

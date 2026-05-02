@@ -10,6 +10,7 @@ Endpoints:
 - GET /app/* - Serve React SPA (catch-all)
 """
 
+import asyncio
 import logging
 from typing import Annotated
 
@@ -19,11 +20,12 @@ from pydantic import BaseModel, EmailStr
 from sqlalchemy.orm import Session
 
 from mcpgateway.auth import get_current_user_from_cookie
-from mcpgateway.routers.email_auth import create_access_token
 from mcpgateway.config import settings
 from mcpgateway.db import get_db
+from mcpgateway.routers.email_auth import create_access_token
 from mcpgateway.schemas import EmailUserResponse
 from mcpgateway.services.email_auth_service import EmailAuthService
+from mcpgateway.services.token_blocklist_service import get_token_blocklist_service
 from mcpgateway.utils.csrf import clear_csrf_cookie, generate_csrf_token, set_csrf_cookie, validate_csrf_token
 from mcpgateway.utils.security_cookies import clear_auth_cookie, set_auth_cookie
 
@@ -57,49 +59,22 @@ async def auth_login(
     login_data: LoginRequest,
     db: Session = Depends(get_db),
 ) -> LoginResponse:
-    """Authenticate user and set httpOnly cookie with CSRF token.
-
-    This endpoint:
-    1. Validates credentials via EmailAuthService
-    2. Creates JWT access token
-    3. Sets JWT in httpOnly cookie (XSS protection)
-    4. Generates and sets CSRF token (CSRF protection)
-    5. Returns user info and CSRF token for client storage
-
-    Args:
-        request: FastAPI request object
-        response: FastAPI response object
-        login_data: Email and password
-        db: Database session
-
-    Returns:
-        LoginResponse: User info and CSRF token
-
-    Raises:
-        HTTPException: 401 if credentials invalid
-        HTTPException: 500 if authentication service fails
-    """
+    """Authenticate user and set httpOnly JWT cookie plus CSRF token."""
     try:
-        # Authenticate user
         auth_service = EmailAuthService(db)
         user = await auth_service.authenticate_user(login_data.email, login_data.password)
 
         if not user:
             raise HTTPException(status_code=401, detail="Invalid email or password")
 
-        # Create JWT token
         token, _ = await create_access_token(user)
-
-        # Set JWT in httpOnly cookie
         set_auth_cookie(response, token)
 
-        # Generate and set CSRF token
         csrf_token = generate_csrf_token()
         set_csrf_cookie(response, csrf_token)
 
         logger.info(f"User {user.email} authenticated successfully via /app/auth/login")
 
-        # Return user info and CSRF token
         return LoginResponse(
             user=EmailUserResponse.from_email_user(user),
             csrf_token=csrf_token,
@@ -113,40 +88,24 @@ async def auth_login(
 
 
 @app_router.get("/auth/me", response_model=EmailUserResponse)
-async def get_current_user(
+async def get_me(
     request: Request,
     user: Annotated[dict, Depends(get_current_user_from_cookie)],
-    db: Session = Depends(get_db),
 ) -> EmailUserResponse:
-    """Return current authenticated user from cookie.
-
-    This endpoint validates the JWT cookie and returns user information.
-    Used by React client to check authentication status on mount.
-
-    Args:
-        request: FastAPI request object
-        user: Current user from cookie (injected by dependency)
-        db: Database session
-
-    Returns:
-        EmailUserResponse: Current user information
-
-    Raises:
-        HTTPException: 401 if cookie invalid or missing
-    """
+    """Return current authenticated user from cookie."""
     return EmailUserResponse(
         email=user["email"],
         full_name=user.get("full_name"),
-        is_admin=user.get("is_admin", False),
-        is_active=True,
-        auth_provider="email",
-        created_at=user.get("created_at"),
-        last_login=None,
-        email_verified=True,
-        password_change_required=False,
-        failed_login_attempts=0,
-        locked_until=None,
-        is_locked=False,
+        is_admin=user["is_admin"],
+        is_active=user["is_active"],
+        auth_provider=user["auth_provider"],
+        created_at=user["created_at"],
+        last_login=user.get("last_login"),
+        email_verified=user.get("email_verified", False),
+        password_change_required=user.get("password_change_required", False),
+        failed_login_attempts=user.get("failed_login_attempts", 0),
+        locked_until=user.get("locked_until"),
+        is_locked=user.get("is_locked", False),
     )
 
 
@@ -156,30 +115,17 @@ async def logout(
     response: Response,
     user: Annotated[dict, Depends(get_current_user_from_cookie)],
 ) -> JSONResponse:
-    """Clear authentication cookie and CSRF token.
-
-    This endpoint:
-    1. Validates CSRF token (prevents CSRF logout attacks)
-    2. Clears JWT cookie
-    3. Clears CSRF token cookie
-    4. Returns success response
-
-    Args:
-        request: FastAPI request object
-        response: FastAPI response object
-        user: Current user from cookie (injected by dependency)
-
-    Returns:
-        JSONResponse: Success message
-
-    Raises:
-        HTTPException: 403 if CSRF token invalid
-        HTTPException: 401 if not authenticated
-    """
-    # Validate CSRF token
+    """Validate CSRF token, revoke JWT server-side, and clear auth cookies."""
     validate_csrf_token(request)
 
-    # Clear cookies
+    jti = user.get("jti")
+    if jti:
+        try:
+            blocklist_service = get_token_blocklist_service()
+            await asyncio.to_thread(blocklist_service.revoke_token, jti, user["email"], "logout")
+        except Exception as e:
+            logger.warning(f"Token revocation failed for {user['email']}: {e}")
+
     clear_auth_cookie(response)
     clear_csrf_cookie(response)
 
@@ -202,14 +148,7 @@ async def logout(
 @app_spa_router.get("/app", include_in_schema=False)
 @app_spa_router.get("/app/{path:path}", include_in_schema=False)
 async def app_spa(_request: Request) -> FileResponse:
-    """Serve the React SPA for all /app/* routes.
-
-    Returns:
-        FileResponse: The compiled React index.html
-
-    Raises:
-        HTTPException: 404 when the SPA has not been built yet
-    """
+    """Serve the React SPA for all /app/* routes."""
     index = settings.static_dir / "app" / "index.html"
     if not index.exists():
         raise HTTPException(

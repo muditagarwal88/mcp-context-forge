@@ -6,7 +6,6 @@ from fastapi.testclient import TestClient
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from mcpgateway.main import app
-from mcpgateway.schemas import UserResponse
 
 
 @pytest.fixture
@@ -150,13 +149,23 @@ class TestGetCurrentUser:
     @patch("mcpgateway.routers.app.get_current_user_from_cookie")
     def test_get_me_with_valid_cookie(self, mock_get_user, client):
         """Test GET /app/auth/me with valid JWT cookie returns user info."""
-        # Setup mock
+        from datetime import datetime
+
         mock_get_user.return_value = {
-            "id": 1,
             "email": "test@example.com",
+            "full_name": None,
             "is_admin": False,
-            "created_at": "2024-01-01T00:00:00Z",
-            "updated_at": "2024-01-01T00:00:00Z",
+            "is_active": True,
+            "auth_provider": "local",
+            "password_change_required": False,
+            "email_verified": True,
+            "failed_login_attempts": 0,
+            "locked_until": None,
+            "is_locked": False,
+            "last_login": None,
+            "created_at": datetime(2024, 1, 1),
+            "updated_at": datetime(2024, 1, 1),
+            "jti": None,
         }
 
         # Make request with cookie
@@ -206,13 +215,8 @@ class TestLogout:
     @patch("mcpgateway.routers.app.validate_csrf_token")
     def test_logout_success(self, mock_validate_csrf, mock_get_user, client):
         """Test successful logout clears cookies."""
-        # Setup mocks
-        mock_get_user.return_value = {
-            "id": 1,
-            "email": "test@example.com",
-            "is_admin": False,
-        }
-        mock_validate_csrf.return_value = None  # Validation passes
+        mock_get_user.return_value = {"email": "test@example.com", "is_admin": False, "jti": None}
+        mock_validate_csrf.return_value = None
 
         # Make request with valid cookies and CSRF token
         response = client.post(
@@ -235,14 +239,9 @@ class TestLogout:
     @patch("mcpgateway.routers.app.validate_csrf_token")
     def test_logout_missing_csrf_token(self, mock_validate_csrf, mock_get_user, client):
         """Test logout without CSRF token returns 403."""
-        # Setup mocks
-        mock_get_user.return_value = {
-            "id": 1,
-            "email": "test@example.com",
-            "is_admin": False,
-        }
         from fastapi import HTTPException
 
+        mock_get_user.return_value = {"email": "test@example.com", "is_admin": False, "jti": None}
         mock_validate_csrf.side_effect = HTTPException(status_code=403, detail="CSRF token missing from header")
 
         # Make request without CSRF header
@@ -262,14 +261,9 @@ class TestLogout:
     @patch("mcpgateway.routers.app.validate_csrf_token")
     def test_logout_invalid_csrf_token(self, mock_validate_csrf, mock_get_user, client):
         """Test logout with mismatched CSRF token returns 403."""
-        # Setup mocks
-        mock_get_user.return_value = {
-            "id": 1,
-            "email": "test@example.com",
-            "is_admin": False,
-        }
         from fastapi import HTTPException
 
+        mock_get_user.return_value = {"email": "test@example.com", "is_admin": False, "jti": None}
         mock_validate_csrf.side_effect = HTTPException(status_code=403, detail="CSRF token mismatch")
 
         # Make request with mismatched CSRF tokens

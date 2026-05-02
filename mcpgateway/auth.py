@@ -1903,77 +1903,53 @@ def _inject_userinfo_instate(request: Optional[object] = None, user: Optional[Em
 async def get_current_user_from_cookie(
     request: Request,
 ) -> dict:
-    """Get current authenticated user from JWT cookie.
-
-    This is a FastAPI dependency that validates the JWT token stored in
-    an httpOnly cookie and returns user information as a dictionary.
-
-    Used by the React client authentication endpoints (/app/auth/*).
-
-    Args:
-        request: FastAPI request object containing cookies
-
-    Returns:
-        dict: User information with keys: id, email, is_admin, created_at, updated_at
+    """FastAPI dependency: validate JWT cookie and return user info dict.
 
     Raises:
-        HTTPException: 401 if cookie missing, invalid, or user not found
+        HTTPException: 401 if cookie missing, invalid, revoked, or user inactive
     """
     logger = logging.getLogger(__name__)
 
-    # Extract JWT from cookie
     token = request.cookies.get("jwt_token")
     if not token:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Not authenticated",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Not authenticated")
 
-    # Verify JWT token
     try:
         payload = await verify_jwt_token_cached(token)
-        email = payload.get("sub")
-        if not email:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid token: missing subject",
-            )
     except Exception as e:
         logger.debug(f"JWT cookie validation failed: {e}")
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid or expired token",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid or expired token")
 
-    # Check token revocation
+    email = payload.get("sub")
+    if not email:
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token: missing subject")
+
     jti = payload.get("jti")
     if jti:
         is_revoked = await asyncio.to_thread(_check_token_revoked_sync, jti)
         if is_revoked:
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Token has been revoked",
-            )
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Token has been revoked")
 
-    # Get user from database
     user = await asyncio.to_thread(_get_user_by_email_sync, email)
     if user is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User not found",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
     if not user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Account disabled",
-        )
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Account disabled")
 
-    # Return user info as dict (not EmailUser object)
     return {
-        "id": user.id if hasattr(user, "id") else None,
         "email": user.email,
+        "full_name": user.full_name,
         "is_admin": user.is_admin,
+        "is_active": user.is_active,
+        "auth_provider": user.auth_provider,
+        "password_change_required": user.password_change_required,
+        "email_verified": user.is_email_verified(),
+        "failed_login_attempts": getattr(user, "failed_login_attempts", None) or 0,
+        "locked_until": getattr(user, "locked_until", None),
+        "is_locked": user.is_account_locked(),
+        "last_login": getattr(user, "last_login", None),
         "created_at": user.created_at,
         "updated_at": user.updated_at,
+        "jti": jti,
     }

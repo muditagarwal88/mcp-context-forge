@@ -293,7 +293,7 @@ class TestCookieSecurityFlags:
     """Test cookie security configuration."""
 
     def test_jwt_cookie_security_flags(self, client, setup_test_user, test_user_credentials):
-        """Test JWT cookie has correct security flags."""
+        """Test JWT cookie has httpOnly and samesite flags set."""
         response = client.post(
             "/app/auth/login",
             json={
@@ -301,20 +301,17 @@ class TestCookieSecurityFlags:
                 "password": test_user_credentials["password"],
             },
         )
+        assert response.status_code == status.HTTP_200_OK
 
-        # Verify JWT cookie exists
-        assert "jwt_token" in response.cookies
+        set_cookies = [v for k, v in response.headers.items() if k.lower() == "set-cookie"]
+        jwt_cookie = next((c for c in set_cookies if "jwt_token=" in c), "")
 
-        # Note: TestClient doesn't expose cookie flags directly,
-        # but we can verify the cookie was set
-        # In production, verify via browser DevTools:
-        # - httpOnly=true
-        # - secure=true (in production)
-        # - samesite=lax or strict
-        # - path=/
+        assert jwt_cookie, "jwt_token cookie not found in Set-Cookie headers"
+        assert "httponly" in jwt_cookie.lower()
+        assert "samesite=lax" in jwt_cookie.lower()
 
     def test_csrf_cookie_security_flags(self, client, setup_test_user, test_user_credentials):
-        """Test CSRF cookie has correct security flags."""
+        """Test CSRF cookie has samesite=strict and is scoped to /app/auth."""
         response = client.post(
             "/app/auth/login",
             json={
@@ -322,17 +319,15 @@ class TestCookieSecurityFlags:
                 "password": test_user_credentials["password"],
             },
         )
+        assert response.status_code == status.HTTP_200_OK
 
-        # Verify CSRF cookie exists
-        assert "csrf_token" in response.cookies
+        set_cookies = [v for k, v in response.headers.items() if k.lower() == "set-cookie"]
+        csrf_cookie = next((c for c in set_cookies if "csrf_token=" in c), "")
 
-        # Note: TestClient doesn't expose cookie flags directly,
-        # but we can verify the cookie was set
-        # In production, verify via browser DevTools:
-        # - httpOnly=true
-        # - secure=true (in production)
-        # - samesite=strict
-        # - path=/app/auth
+        assert csrf_cookie, "csrf_token cookie not found in Set-Cookie headers"
+        assert "samesite=strict" in csrf_cookie.lower()
+        assert "path=/app/auth" in csrf_cookie.lower()
+        assert "httponly" not in csrf_cookie.lower(), "CSRF cookie must not be httpOnly — JS needs to read it"
 
 
 class TestInvalidCredentials:

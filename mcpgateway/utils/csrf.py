@@ -1,7 +1,8 @@
 """CSRF protection utilities for cookie-based authentication.
 
-Implements synchronizer token pattern with httpOnly cookies for secure
-cross-site request forgery protection.
+Implements double-submit cookie pattern: CSRF token set in a non-httpOnly
+cookie (so JS can read it after page refresh) and validated against the
+X-CSRF-Token request header. The JWT session cookie remains httpOnly.
 """
 
 import secrets
@@ -22,24 +23,15 @@ def generate_csrf_token() -> str:
 
 
 def set_csrf_cookie(response: Response, token: str) -> None:
-    """Set CSRF token in httpOnly cookie.
-
-    Args:
-        response: FastAPI Response object
-        token: CSRF token to set
-
-    Note:
-        Cookie is httpOnly for security, but token must also be sent
-        in X-CSRF-Token header for validation (double-submit pattern).
-    """
+    """Set CSRF token in a non-httpOnly cookie so JS can read it after page refresh."""
     response.set_cookie(
         key="csrf_token",
         value=token,
-        httponly=True,
+        httponly=False,
         secure=(settings.environment == "production") or settings.secure_cookies,
         samesite="strict",
         path="/app/auth",
-        max_age=settings.token_expiry * 60,  # Match JWT expiration
+        max_age=settings.token_expiry * 60,
     )
 
 
@@ -68,24 +60,10 @@ def get_csrf_token_from_header(request: Request) -> Optional[str]:
 
 
 def validate_csrf_token(request: Request) -> None:
-    """Validate CSRF token from cookie and header match.
+    """Validate CSRF token: cookie value must match X-CSRF-Token header.
 
-    Implements synchronizer token pattern:
-    1. Token stored in httpOnly cookie (not accessible to JS)
-    2. Same token sent in X-CSRF-Token header (accessible to JS)
-    3. Server validates both match
-
-    Args:
-        request: FastAPI Request object
-
-    Raises:
-        HTTPException: 403 if token missing or invalid
-
-    Note:
-        This protects against CSRF attacks because:
-        - Attacker can't read httpOnly cookie via JS
-        - Attacker can't set custom headers in cross-origin requests
-        - Both must match for validation to pass
+    Cross-origin attackers cannot set custom headers, so a matching
+    cookie+header pair proves the request originates from the same site.
     """
     cookie_token = get_csrf_token_from_cookie(request)
     header_token = get_csrf_token_from_header(request)
